@@ -2042,7 +2042,7 @@ class Interactive:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
         if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
+            text = session.initial_context(self.dir, self.cwd, self.trusted()) + text
             self.fresh = False
         t0 = time.time()
 
@@ -2411,7 +2411,7 @@ class Interactive:
         return found
 
     def status(self) -> None:
-        from freehand import mcp
+        from freehand import acp_mcp
         m, cfg = self.agent.meta, self.agent.cfg
         grid = Table.grid(padding=(0, 3))
         grid.add_column(style="dim", no_wrap=True)
@@ -2427,7 +2427,7 @@ class Interactive:
                                      f"{m['transcript_edits']}")
         grid.add_row("Tokens", f"in {m['input_tokens']:,}{cached} · out {m['output_tokens']:,}" +
                      (f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""))
-        servers = len(mcp.servers(session.load_settings()))
+        servers = len(acp_mcp.servers(session.load_settings(), self.dir))
         skills = len(session.skills(self.cwd, cfg.get("project_instructions", True) is not False))
         grid.add_row("Extras", f"{servers} MCP server{'s' * (servers != 1)} (/mcp) · "
                                f"{skills} skill{'s' * (skills != 1)} (/skills)")
@@ -2859,8 +2859,13 @@ class Interactive:
     def mcp(self, arg: str = "") -> None:
         """The person's MCP servers; one of them, asked for its tools. Looking only: the model reaches a server from
         bash, and servers are added and removed with `freehand mcp`."""
-        from freehand import mcp
-        known = mcp.servers(session.load_settings())
+        from freehand import acp_mcp, mcp, project_mcp
+        settings = session.load_settings()
+        known = acp_mcp.servers(settings, self.dir)
+        view = project_mcp.status(self.cwd, settings)
+        if view and not view["approved"]:
+            self.say(view.get("error") or "Review .freehand/mcp.json, then run `freehand mcp approve` in a shell.",
+                     "dim")
         if not known:
             self.say("No MCP servers. Add one from a shell: `freehand mcp add NAME -- COMMAND [ARGS...]` or "
                      "`freehand mcp add NAME --url URL`.", "dim")

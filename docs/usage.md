@@ -164,7 +164,7 @@ freehand mcp tools files read_file   # one tool with its description and input s
 freehand mcp call files read_file '{"path": "todo.md"}'
 ```
 
-Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
+Personal servers use `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
 
 A session whose first message is sent while servers are set up is told their names and the `tools` and `call`
@@ -172,7 +172,71 @@ commands, nothing more. The model lists a server's tools when it wants them, so 
 context before that, and a session without servers starts as it always did.
 
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
-this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
+this client asks a server for. A server's own requests (sampling, roots, elicitation) are declined.
+
+### Project servers
+
+Commit `.freehand/mcp.json` at the Git root, or put it in the selected folder outside Git. A
+[catalog project](project-catalog.md) gets this file at the parent of its checkouts.
+
+```json
+{
+  "mcpServers": {
+    "project-api": {"command": "python3", "args": ["tools/server.py"]},
+    "logs": {"url": "https://logs.example.org/mcp", "headers": {"Authorization": "Bearer ${LOGS_TOKEN}"}}
+  }
+}
+```
+
+Review the file and the code it invokes. Trust the folder, then use **Settings → MCP servers → Approve project
+servers** or run `freehand mcp approve` from your own terminal in the project. Start a new conversation.
+The first message initializes HTTP connections and starts local commands in the root. There is no install step
+for project dependencies. Local commands stay alive across calls and expire after five idle minutes.
+HTTP calls reconnect on demand. A connection failure can be retried with `freehand mcp tools NAME`.
+
+Use `freehand mcp revoke` or **Revoke** to withdraw approval. Editing the file requires review again. Trusting
+the folder alone never approves commands. Personal registrations take precedence over project names and ACP
+session bindings take precedence over both. Use `"disabled": true` on an entry to omit it.
+The names `browser` and `docker-builder` are reserved for personal setup. Neither is enabled by a project.
+
+### Docker image builder
+
+Enable **Docker image builder** under **Settings → MCP servers** or run `freehand mcp enable docker-builder`.
+Docker must be available on the Freehand host. From a trusted workspace, build a local image with
+
+```bash
+freehand mcp call docker-builder build_image '{"context":"api","dockerfile":"Dockerfile","tag":"api:dev"}'
+```
+
+Use `.` as context in a single checkout. The builder stages tracked working files. Review the Dockerfile and
+build context before running it. Docker executes build steps with access to the builder's resources. This tool
+does not push images or run a container from the result. Remove it with `freehand mcp remove docker-builder`.
+
+### Browser automation
+
+Browser is off by default. Enable it once for all projects in **Settings → MCP servers → Browser** or use the terminal.
+
+```bash
+freehand mcp enable browser
+freehand mcp tools browser
+```
+
+Enablement downloads Microsoft's [Playwright MCP](https://github.com/microsoft/playwright-mcp) with npm.
+Use Node.js 20 or later and Google Chrome on the Freehand host. On Windows use Linux Chrome in WSL2 with WSLg.
+Dependencies live under the Freehand home directory. No project installation or configuration file is required.
+New sessions see the server as `browser`. The first browser action opens a visible Chrome window.
+For example, ask Freehand to open a local app, inspect its controls, and follow a link while you watch.
+
+The pointer moves to each click and highlights the target. The server keeps tabs and cookies between calls within
+the same session and working directory. Switching projects or starting a new session gets a separate browser.
+Close the run with `freehand mcp call browser browser_close`. An idle server expires after five minutes.
+Run `freehand mcp enable browser` again after updating Freehand to pick up the bundled version.
+Use **Remove** or `freehand mcp remove browser` to unregister it.
+
+Keep application-specific procedures and assertions in project skills. Ask the agent to pause for manual login
+and wait for you to say when to resume. Never paste credentials into the chat. Automatic page snapshots are off.
+Explicit snapshots, screenshots and network tools can still reveal sensitive information. The server can interact
+with signed-in applications and run code on the host. Use a trusted workspace and a low-privilege account.
 
 ## In a browser, and the desktop app
 
@@ -313,9 +377,9 @@ credentials. That is by design: you draw the boundary around Freehand, not insid
 you do not trust, run Freehand in a container or a VM ([container.md](container.md) has a ready setup).
 
 The first interactive start in a folder asks whether you trust it; the answer is kept per repository under `projects`
-in `~/.freehand/config.json`. Trust decides one thing: whether the folder's `AGENTS.md` (or `CLAUDE.md`) and its
-project skills (`.agents/skills/`, `.freehand/skills/`) go into the first message of a session. A folder you have
-not trusted cannot add instructions to the model that way. It does not limit what commands can do.
+in `~/.freehand/config.json`. Trust allows the folder's `AGENTS.md` (or `CLAUDE.md`) and project skills
+(`.agents/skills/`, `.freehand/skills/`) into the first message. It is also required for project server approval,
+the DEV sign-in helper and Docker image builds. It does not limit what ordinary shell commands can do.
 
 What still keeps a mistake small:
 

@@ -11,8 +11,8 @@ Servers are named under "mcp_servers" in ~/.freehand/config.json:
 
 A server with "command" is started for each call and spoken to over its standard input and output; one with "url" is
 spoken to over HTTP (the streamable HTTP transport: a POST per message, answered as JSON or as an event stream).
-`${NAME}` in env and headers is taken from the environment, so no secret has to be in the file. A repository cannot
-add servers: like every setting, they are the person's own.
+`${NAME}` in env and headers is taken from the environment, so no secret has to be in the file. Trusted projects can
+also declare servers in .freehand/mcp.json. Each revision requires the person's approval.
 
 Standard library only. This client asks for tools and nothing else: a server's own requests (sampling, roots,
 elicitation) are answered "not supported".
@@ -71,6 +71,14 @@ def servers(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def describe(spec: dict[str, Any]) -> str:
+    if "_project_root" in spec:
+        return "project HTTP server" if spec.get("url") else "project command"
+    if "_acp_socket" in spec:
+        return "ACP session server"
+    if spec.get("builtin") == "browser":
+        return "Microsoft Playwright MCP"
+    if spec.get("builtin") == "docker-builder":
+        return "Docker image builder"
     if spec.get("url"):
         return str(spec["url"])
     return " ".join([str(spec["command"]), *map(str, spec.get("args") or [])])
@@ -293,10 +301,16 @@ class Client:
 
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:
     """Stable Unix socket path for a persistent stdio server (changes when its command, args or env change)."""
-    sig = hashlib.sha256(json.dumps({
+    identity = {
         "command": spec.get("command"), "args": spec.get("args") or [],
         "cwd": spec.get("cwd"), "env": {str(k): expand(v) for k, v in sorted((spec.get("env") or {}).items())},
-    }, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    }
+    if spec.get("builtin") == "browser":
+        # The registration is global. Cookies and active tabs belong to one session in one directory.
+        identity.update(project=os.getcwd(), session=os.environ.get("FREEHAND_SESSION"))
+    if "_project_root" in spec:
+        identity.update(project=spec["_project_root"], revision=spec["_project_digest"], name=name)
+    sig = hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     root = auth.home() / "mcp"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Unix socket paths are limited (~104 bytes on macOS), so keep the basename short.
@@ -386,6 +400,10 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
     try:
         with Client(name, {**spec, "persistent": False}) as client:
             while time.time() - last_active < idle_s and _client_alive(client):
+                if "_project_root" in spec:
+                    from freehand import project_mcp
+                    if not project_mcp.current(name, spec, local_only=True):
+                        break
                 try:
                     conn, _ = srv.accept()
                 except socket.timeout:
@@ -409,6 +427,10 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
                                               and not isinstance(req_timeout, bool)
                                               and 0 < req_timeout < float("inf")
                                               else TIMEOUT_S)
+                            if ("_project_root" in spec and op in ("tools", "call")
+                                    and not project_mcp.current(name, spec)):
+                                conn.sendall(b'{"error":"Project server access changed. Refresh the project."}\n')
+                                break
                             if op == "ping":
                                 reply: dict[str, Any] = (
                                     {"ok": True} if _client_alive(client) else {"error": "the server stopped"}
@@ -460,11 +482,15 @@ class PersistentClient:
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
         command = ([sys.executable, "mcp", "_daemon", self.name] if getattr(sys, "frozen", False)
                    else pylaunch.module_command("freehand", "mcp", "_daemon", self.name))
-        subprocess.Popen(command, env=pylaunch.child_env(),
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        if "_project_root" in self.spec:
+            command.extend(["--project-digest", self.spec["_project_digest"]])
+        proc = subprocess.Popen(command, env=pylaunch.child_env(), cwd=self.spec.get("_project_root"),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
+            if proc.poll() is not None:
+                raise McpError("the persistent server exited during startup")
             if self.sock.exists():
                 try:
                     _sock_call(self.sock, {"op": "ping"}, timeout=2.0)

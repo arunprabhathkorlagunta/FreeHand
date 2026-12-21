@@ -478,6 +478,26 @@
     ["Notifications are blocked for this page: allow them in the browser's settings for this site, then turn "
       + "this on again."]: "此页面的通知已被阻止：请在浏览器的站点设置中允许通知，然后再次开启。",
     "Servers": "服务器", "No MCP servers yet.": "还没有 MCP 服务器。",
+    "Project servers": "项目服务器", "No project servers configured.": "此项目尚未配置服务器。",
+    "Personal servers": "个人服务器", "No personal servers yet.": "尚未添加个人服务器。",
+    "Review and approve these servers separately in Settings → MCP servers.":
+      "请在“设置 → MCP 服务”中单独审核并批准这些服务器。",
+    "Trust folder": "信任文件夹",
+    "Trust this folder before approving project servers.": "请先信任此文件夹，再批准项目服务器。",
+    "Review .freehand/mcp.json before approving": "批准前请先检查 .freehand/mcp.json",
+    "Server commands from this repository run with your permissions.": "此仓库中的服务器命令将以你的权限运行。",
+    "Active for this project": "已在此项目中启用", "Approve project servers": "批准项目服务器", "Revoke": "撤销批准",
+    "Browser": "浏览器", "Enable": "启用", "Installing…": "正在安装…",
+    "Browser enabled for new conversations": "已为新会话启用浏览器",
+    "Docker image builder": "Docker 镜像构建器", "Enable builder": "启用构建器", "Enabling…": "正在启用…",
+    "Docker image builder enabled for new conversations": "已为新会话启用 Docker 镜像构建器",
+    ["Requires Docker. Runs Dockerfile instructions on your local engine using Git-tracked files "
+      + "in trusted projects. Never pushes images."]:
+      "需要 Docker。使用受信任项目中由 Git 跟踪的文件，在本地引擎上执行 Dockerfile 指令。不会推送镜像。",
+    ["Let Freehand control a visible Chrome window in any project. "
+      + "Requires Chrome and Node.js 20+. Setup downloads Playwright MCP once via npm."]:
+      "让 Freehand 在任意项目中操作可见的 Chrome 窗口。需安装 Chrome 和 Node.js 20 或更高版本。"
+      + "首次设置时会通过 npm 下载 Playwright MCP。",
     "How the model refers to it": "模型如何称呼它", "Command or address": "命令或地址",
     "What starts it, or its http(s) address": "启动它的命令，或它的 http(s) 地址", "Environment": "环境变量",
     "NAME=VALUE pairs (headers, for an address)": "NAME=VALUE 形式（地址则为请求头）", "Add server": "添加服务器",
@@ -489,6 +509,19 @@
       "终端里是同样的会话：freehand -c 继续最近的一个，freehand --resume 选择一个。",
     "No changes yet": "还没有改动", "Nothing changed": "没有改动", "Changes are not tracked here": "这里不跟踪改动",
     "Side by side": "左右对比", "Wrap long lines": "长行换行",
+    "Loading projects…": "正在加载项目…", "Loading project details…": "正在加载项目详情…",
+    "No projects are assigned to you.": "你目前没有获分配的项目。", "Add local folder": "添加本地文件夹",
+    "Could not load the project catalog. Try again or add a local folder.":
+      "无法加载项目目录。请重试或添加本地文件夹。",
+    "Review project setup": "核对项目设置", "Freehand will clone missing repositories.": "Freehand 将克隆缺少的仓库。",
+    "Freehand creates a local .env for development values and keeps any existing .env.":
+      "Freehand 会在本地创建 .env 文件以保存开发环境变量。如果已有 .env 文件，将保留原文件。",
+    "Approve project servers separately in Settings → MCP servers.": "请在“设置 → MCP 服务”中单独批准项目服务器。",
+    "Run freehand projects login in the workspace to open DEV sign-in with Browser.":
+      "在工作区中运行 freehand projects login，使用浏览器打开开发环境登录页面。",
+    "Set up project": "设置项目", "Setting up project…": "正在设置项目…", "Kept your existing .env": "已保留现有 .env",
+    "Could not set up the project. Review the latest project details and try again.":
+      "无法设置项目。请核对最新的项目详情后重试。",
     "Its own folder": "独立目录", "Search projects": "搜索项目", "Choose a project": "选择项目",
     "No project matches": "没有匹配的项目", "New conversation here": "在这里新建会话",
     "Preview a local site": "预览本地网站", "Open a terminal": "打开终端",

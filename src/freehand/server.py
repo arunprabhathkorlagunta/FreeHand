@@ -34,8 +34,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      workbench)
+from freehand import (__version__, attachments, catalog, connections, export, mcp, modelicons, project_mcp, session, ui,
+                      usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
@@ -464,7 +464,7 @@ class Hub:
                 # An open conversation can still use a different connection from the new-session default.
                 "connection_names": {cid: profile["name"] for cid, profile in settings.get("connections", {}).items()
                                      if isinstance(profile, dict) and isinstance(profile.get("name"), str)},
-                "projects": projects, "projects_total": total, "pinned": pinned,
+                "projects": projects, "projects_total": total, "pinned": pinned, "project_catalog": catalog.enabled(),
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
                 "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
                 "theme": settings.get("web_theme") or "dark",
@@ -542,7 +542,10 @@ class Hub:
                 "connection_name": (s.get("connections", {}).get(s.get("active_connection")) or {}).get("name"),
                 "connection_credential": connections.credential(s),
                 "values": {k: s.get(k) for k in SETTINGS},
-                "mcp": [{"name": n, "target": mcp.describe(spec), "kind": "url" if spec.get("url") else "command"}
+                "project_mcp": project_mcp.status(cwd, s),
+                "mcp": [{"name": n, "target": mcp.describe(spec),
+                         "kind": "builtin" if spec.get("builtin") in ("browser", "docker-builder") else
+                         "url" if spec.get("url") else "command"}
                         for n, spec in mcp.servers(s).items()],
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),
                 "instructions": str(user) if user else None, "home": str(auth.home()), "version": __version__,
@@ -740,7 +743,8 @@ class Hub:
             raise ApiError(409, "Fix the invalid configuration in Service health before starting a conversation.")
         if cwd is not None and session.trust(cwd) is None:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
-                           project=session.project_key(cwd))
+                           project=session.project_key(cwd),
+                           project_mcp=project_mcp.status(cwd, session.load_settings()))
         if worktree and cwd is not None:              # a branch and folder of its own, then the session in it
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
@@ -942,6 +946,10 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"commands": hub.commands(hub.location(query), hub.controller(sid) if sid else None)})
         elif parts == ["api", "settings"]:
             self.json(hub.settings(hub.location(query)))
+        elif parts == ["api", "catalog"]:
+            self.json(catalog.projects())
+        elif len(parts) == 3 and parts[:2] == ["api", "catalog"]:
+            self.json(catalog.preview(parts[2]))
         elif parts == ["api", "search"]:
             q = str(query.get("q") or "")[:200]
             self.json({"hits": hub.search(q), "projects": hub.found_projects(q, hub.location(query))})
@@ -1159,6 +1167,10 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}
+        if parts == ["api", "catalog"]:
+            result = catalog.prepare(data.get("id"), data.get("digest"))
+            hub.list_project(result["path"], True)
+            return result
         if parts == ["api", "projects"]:
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
         if parts == ["api", "settings"]:
@@ -1189,6 +1201,29 @@ class Handler(BaseHTTPRequestHandler):
             hub.sign_out(str(data.get("service")))
             return hub.settings(hub.location(data))
         if parts == ["api", "mcp"]:
+            if "approve_project" in data or "revoke_project" in data:
+                cwd = hub.location(data)
+                if cwd is None:
+                    raise ApiError(400, "Select a project first.")
+                if "approve_project" in data and isinstance(data["approve_project"], str):
+                    project_mcp.set_approval(cwd, data["approve_project"])
+                elif data.get("revoke_project") is True:
+                    project_mcp.set_approval(cwd, None)
+                else:
+                    raise ApiError(400, "Choose a project server action.")
+                return hub.settings(cwd)
+            if "enable" in data:
+                if data["enable"] not in ("browser", "docker-builder"):
+                    raise ApiError(400, "Unknown built-in MCP server.")
+                from freehand import browser_mcp, docker_mcp
+                try:
+                    if data["enable"] == "docker-builder":
+                        docker_mcp.enable()
+                    else:
+                        browser_mcp.enable()
+                except mcp.McpError as exc:
+                    raise ApiError(409, str(exc)) from None
+                return hub.settings(hub.location(data))
             name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
             raw = raw if isinstance(raw, dict) else {}
             if data.get("remove"):

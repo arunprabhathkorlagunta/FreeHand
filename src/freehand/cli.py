@@ -560,13 +560,17 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def ask_trust(cwd: Path) -> bool | None:
     """The first time in a folder: whether the person trusts what is in it. None when they backed out."""
-    from freehand import session, style, tui
+    from freehand import project_mcp, session, style, tui
     palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
     rows = [("Yes, I trust this folder", "its AGENTS.md and project skills are loaded"),
             ("No", "its AGENTS.md and project skills are left out")]
+    view = project_mcp.status(cwd, session.load_settings())
+    extra = ""
+    if view:
+        extra = "\n " + (view.get("error") or "Review .freehand/mcp.json separately before `freehand mcp approve`.")
     pick = tui.select("Do you trust the files in this folder?", rows, style=style.pt_style(palette), filterable=False,
                       subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: Freehand "
-                               "has no sandbox. Use a container for code you do not trust.")
+                               "has no sandbox. Use a container for code you do not trust." + extra)
     if pick is None:
         return None
     session.set_trust(cwd, pick == 0)
@@ -626,7 +630,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
-        (d / "task.md").write_text(session.context_block(cwd, project=trusted)
+        (d / "task.md").write_text(session.initial_context(d, cwd, trusted)
                                    + task + "\n", encoding="utf-8")
         rc, summary = ui.run_headless(d, console=console, json_out=json_out)
     if summary:
@@ -842,27 +846,98 @@ def cmd_skills(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_projects(args: argparse.Namespace) -> int:
+    """Review a catalog project, then explicitly select that version for setup."""
+    from freehand import catalog, project_endpoint, session
+    try:
+        if args.action == "endpoint":
+            print(catalog.token_path() if args.token_path else project_endpoint.URL)
+        elif args.action == "login":
+            if not catalog.login():
+                print("The username was not filled. Check the page and sign in manually.")
+            print("Finish DEV sign-in in the browser. Enter any password or verification code there.")
+        elif args.action == "show":
+            print(json.dumps(catalog.preview(args.project), indent=2))
+        elif args.action == "prepare":
+            result = catalog.prepare(args.project, args.digest)
+            if result["env_preserved"]:
+                print("Kept the existing .env.", file=sys.stderr)
+            print(result["path"])
+        else:
+            for project in catalog.projects()["projects"]:
+                print(f"{project['id']}  {project['name']}")
+    except session.SettingsError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     """The person's MCP servers: list, add, remove; and what the model runs from bash: tools, call."""
     import re
 
-    from freehand import mcp, session
+    from freehand import mcp, project_mcp, session
     settings = session.read_settings()
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
     action = args.action or "list"
-    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
+    active = os.environ.get("FREEHAND_SESSION")
+    if action == "_docker_builder":
+        from freehand import docker_mcp
+        return docker_mcp.main()
+    if action in ("approve", "revoke"):
+        if active:
+            print("Manage project MCP approval outside a Freehand session.", file=sys.stderr)
+            return 1
+        digest = None
+        if action == "approve":
+            view = project_mcp.status(Path.cwd(), settings)
+            if not view or not view["names"]:
+                print((view or {}).get("error") or "No project servers in .freehand/mcp.json.", file=sys.stderr)
+                return 1
+            digest = view["digest"]
+        try:
+            project_mcp.set_approval(Path.cwd(), digest)
+        except session.SettingsError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print("Approved project servers for new sessions." if digest else "Revoked project server approval.")
+        return 0
+    if action == "enable":
+        from freehand import browser_mcp, docker_mcp
+        try:
+            if args.server == "docker-builder":
+                docker_mcp.enable()
+                print("Docker image builder enabled. Check with `freehand mcp tools docker-builder`.")
+                return 0
+            browser_mcp.enable()
+        except (mcp.McpError, session.SettingsError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print("Browser enabled for new sessions across projects. Check with `freehand mcp tools browser`.")
+        return 0
+    if action == "_daemon" and args.project_digest:
+        spec = project_mcp.approved(Path.cwd(), settings).get(args.server)
+        if not spec or spec["_project_digest"] != args.project_digest or not spec.get("command"):
+            return 1
+        return mcp.serve_daemon(args.server, spec)
+    if action in ("list", "tools", "call") and active:
         from freehand import acp_mcp
         try:
-            known = acp_mcp.servers(settings, Path(os.environ["FREEHAND_SESSION"]))
+            known = acp_mcp.servers(settings, Path(active))
         except mcp.McpError as exc:
             print(exc, file=sys.stderr)
             return 1
+    elif action in ("list", "tools", "call"):
+        known.update(project_mcp.approved(Path.cwd(), settings))
     if action == "list":
+        if not active:
+            view = project_mcp.status(Path.cwd(), settings)
+            if view and not view["approved"]:
+                print(view.get("error") or f"Review {view['path']} before running `freehand mcp approve`.")
         for name, spec in known.items():
             tag = " (persistent)" if spec.get("persistent") else ""
-            label = "ACP session server" if "_acp_socket" in spec else mcp.describe(spec)
-            print(f"{name}  {label}{tag}")
+            print(f"{name}  {mcp.describe(spec)}{tag}")
         if not known:
             print("No MCP servers. Add one with `freehand mcp add NAME -- COMMAND [ARGS...]` or "
                   "`freehand mcp add NAME --url URL`.")
@@ -913,7 +988,10 @@ def cmd_mcp(args: argparse.Namespace) -> int:
             if not isinstance(arguments, dict):
                 print("The arguments must be a JSON object, e.g. '{\"path\": \"README.md\"}'.", file=sys.stderr)
                 return 2
-        with mcp.open_client(args.server, spec, timeout=args.timeout) as client:
+        timeout = args.timeout
+        if timeout is None:
+            timeout = 660.0 if spec.get("builtin") == "docker-builder" and action == "call" else mcp.TIMEOUT_S
+        with mcp.open_client(args.server, spec, timeout=timeout) as client:
             if action == "call":
                 result = client.call(args.tool, arguments)
                 print(mcp.result_text(result))
@@ -1298,10 +1376,25 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="--request: write to this file instead of stdout")
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
-    p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
+    p = sub.add_parser("projects", help="list, review or prepare your assigned catalog projects")
+    p.set_defaults(func=cmd_projects)
+    actions = p.add_subparsers(dest="action")
+    actions.add_parser("list", help="list the projects assigned to you")
+    endpoint = actions.add_parser("endpoint", help="print this build's project catalog address")
+    endpoint.add_argument("--token-path", action="store_true", help="print its credential file path instead")
+    actions.add_parser("login", help="open this project's DEV sign-in in the enabled Browser")
+    actions.add_parser("show", help="review project setup").add_argument("project", metavar="ID")
+    setup = actions.add_parser("prepare", help="clone missing repositories and print the workspace path")
+    setup.add_argument("project", metavar="ID")
+    setup.add_argument("--digest", required=True, help="reviewed version from `freehand projects show ID`")
+    p = sub.add_parser("mcp", help="MCP servers: list, enable, add, remove, inspect tools or call one")
     p.set_defaults(func=cmd_mcp)
     m = p.add_subparsers(dest="action")
-    m.add_parser("list", help="the servers in config.json")
+    m.add_parser("list", help="personal and approved project servers")
+    m.add_parser("approve", help="allow the reviewed .freehand/mcp.json to start servers with your permissions")
+    m.add_parser("revoke", help="withdraw approval for this project's .freehand/mcp.json")
+    enable = m.add_parser("enable", help="enable Browser (installs Playwright MCP) or Docker image builder")
+    enable.add_argument("server", choices=["browser", "docker-builder"])
     a = m.add_parser("add", help="add a server: `add NAME -- COMMAND [ARGS...]` or `add NAME --url URL`")
     a.add_argument("server", metavar="NAME")
     a.add_argument("--url", help="a server reached over HTTP")
@@ -1315,6 +1408,8 @@ def main(argv: list[str] | None = None) -> int:
     m.add_parser("remove", help="remove a server").add_argument("server", metavar="NAME")
     d_mcp = m.add_parser("_daemon", help=argparse.SUPPRESS)
     d_mcp.add_argument("server", metavar="NAME")
+    d_mcp.add_argument("--project-digest")
+    m.add_parser("_docker_builder", help=argparse.SUPPRESS)
     t = m.add_parser("tools", help="a server's tools; with a tool's name, its description and input schema")
     t.add_argument("server", metavar="NAME")
     t.add_argument("tool", nargs="?")
@@ -1325,7 +1420,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("tool")
     c.add_argument("arguments", nargs="?", default="{}")
     for x in (t, c):
-        x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
+        x.add_argument("--timeout", type=float, help="seconds to wait (default 120, Docker builds 660)")
     sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")

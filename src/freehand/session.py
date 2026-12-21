@@ -988,7 +988,10 @@ def set_trust(cwd: Path, trusted: bool) -> None:
     with _settings_lock():
         data = read_settings()
         projects = dict(data["projects"]) if isinstance(data.get("projects"), dict) else {}
-        projects[project_key(cwd)] = "trusted" if trusted else "untrusted"
+        root = project_key(cwd)
+        projects[root] = "trusted" if trusted else "untrusted"
+        if not trusted and isinstance(data.get("project_mcp_approvals"), dict):
+            data["project_mcp_approvals"].pop(root, None)
         data["projects"] = projects
         write_settings(data)
 
@@ -1085,6 +1088,17 @@ def _model_invocation(value: str | None) -> bool:
     """Whether a skill may be offered to the model. `disable-model-invocation: true` (or yes) in a SKILL.md's
     frontmatter keeps it out of the model's context while leaving it available to the person as a slash command."""
     return (value or "").strip().lower() not in ("true", "yes", "1")
+
+
+def initial_context(directory: Path, cwd: Path, project: bool) -> str:
+    """Initialize the same project servers that the session's bash commands will reach."""
+    from freehand import acp_mcp, project_mcp
+    known = acp_mcp.servers(load_settings(), directory)
+    if not project:
+        known = {name: spec for name, spec in known.items() if "_project_root" not in spec}
+    project_mcp.start(known)
+    names = [name for name, spec in known.items() if not spec.get("_acp_removed")]
+    return context_block(cwd, project=project, mcp_names=names)
 
 
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,

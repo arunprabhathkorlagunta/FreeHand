@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import sys
@@ -585,6 +586,71 @@ def test_the_page_is_told_which_service_new_sessions_use_and_making_one_default_
     session.save_setting("api_base", "http://localhost:9999/v1")
     assert client.request("/api/settings")[1]["current"] is None   # an endpoint of the person's own is no row
     assert client.request("/api/provider", {"service": "nowhere"})[0] == 400
+
+
+def test_project_mcp_approval_belongs_to_the_reviewed_file_in_a_trusted_folder(client, tmp_path):
+    root = tmp_path / "selected project"
+    path = root / ".freehand/mcp.json"
+    path.parent.mkdir(parents=True)
+    cwd = str(root.resolve())
+    url = "/api/settings?" + urllib.parse.urlencode({"cwd": cwd})
+    assert client.request(url)[1]["project_mcp"] is None
+    path.write_text('{"mcpServers":{"logs":{"command":"node","args":["private-argument"]}}}')
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    approve = {"cwd": cwd, "approve_project": digest}
+    session.set_trust(root, False)
+    assert client.request("/api/mcp", approve)[0] == 409
+    session.set_trust(root, True)
+    status, shown = client.request(url)
+    assert status == 200 and "private-argument" not in json.dumps(shown)
+    assert shown["project_mcp"] == {"path": str(path.resolve()), "names": ["logs"], "digest": digest,
+                                    "trusted": True, "approved": False}
+    status, shown = client.request("/api/mcp", approve)
+    assert status == 200 and "private-argument" not in json.dumps(shown)
+    assert client.request(url)[1]["project_mcp"]["approved"] is True
+    assert client.request("/api/mcp", {"cwd": cwd, "revoke_project": True})[0] == 200
+    assert client.request(url)[1]["project_mcp"]["approved"] is False
+    path.write_bytes(path.read_bytes() + b"\n")
+    assert client.request("/api/mcp", approve)[0] == 409
+    assert client.request(url)[1]["project_mcp"]["approved"] is False
+
+
+def test_invalid_project_mcp_settings_report_only_a_safe_error(client, tmp_path):
+    path = tmp_path / ".freehand/mcp.json"
+    path.parent.mkdir()
+    path.write_text('{"mcpServers":{"logs":{"url":"https://private-value@example.org"}}}')
+    session.set_trust(tmp_path, True)
+    status, shown = client.request("/api/settings?" + urllib.parse.urlencode({"cwd": str(tmp_path)}))
+    assert status == 200 and "private-value" not in json.dumps(shown)
+    assert shown["project_mcp"]["error"] and not shown["project_mcp"]["approved"]
+
+
+def test_no_project_cannot_approve_or_revoke_mcp_for_the_launch_folder(client):
+    assert client.request("/api/mcp", {"no_project": True, "approve_project": "a" * 64})[0] == 400
+    assert client.request("/api/mcp", {"no_project": True, "revoke_project": True})[0] == 400
+
+
+def test_docker_builder_is_a_separate_opt_in_and_supports_tool_discovery(client):
+    assert not client.request("/api/settings")[1]["mcp"]
+    status, shown = client.request("/api/mcp", {"enable": "docker-builder"})
+    assert status == 200
+    assert shown["mcp"] == [{"kind": "builtin", "name": "docker-builder", "target": "Docker image builder"}]
+    status, data = client.request("/api/mcp/docker-builder/tools")
+    assert status == 200 and [t["name"] for t in data["tools"]] == ["build_image"]
+    assert client.request("/api/mcp", {"name": "docker-builder", "remove": True})[1]["mcp"] == []
+
+
+def test_browser_mcp_setup_is_explicit_and_refuses_unknown_names(client, monkeypatch):
+    from freehand import browser_mcp
+    monkeypatch.setattr(browser_mcp, "_install", lambda: {"command": "node", "builtin": "browser"})
+    assert client.request("/api/mcp", {"enable": "unknown"})[0] == 400
+    assert "mcp_servers" not in session.read_settings()
+    status, shown = client.request("/api/mcp", {"enable": "browser"})
+    assert status == 200
+    assert shown["mcp"] == [{"kind": "builtin", "name": "browser", "target": "Microsoft Playwright MCP"}]
+    session.save_setting("mcp_servers", {"browser": {"command": "custom"}})
+    assert client.request("/api/mcp", {"enable": "browser"})[0] == 409
+    assert session.read_settings()["mcp_servers"]["browser"] == {"command": "custom"}
 
 
 def test_mcp_servers_are_added_asked_and_removed_from_the_page(tmp_path, client):

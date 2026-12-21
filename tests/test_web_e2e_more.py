@@ -261,6 +261,176 @@ def test_overview_changes_follow_a_running_turn_and_an_undo(tmp_path, isolated_h
         stop(httpd, srv)
 
 
+def test_project_catalog_reviews_setup_before_opening_and_keeps_local_folders(tmp_path, page, monkeypatch):
+    project = {"name": "Delivery <tracker>", "id": "FH-42"}
+    preview = {**project, "digest": "reviewed-version", "environment": ["DELIVERY_REGION"], "servers": ["docs"],
+               "repositories": [{"name": "web", "url": "https://git.example/team/web.git", "branch": "dev"}]}
+    prepared = tmp_path / "FH-42"
+    prepared.mkdir()
+    calls = []
+
+    def prepare(id, digest):
+        calls.append((id, digest))
+        return {"path": str(prepared), "env_preserved": True}
+
+    monkeypatch.setattr("freehand.catalog.enabled", lambda: True)
+    monkeypatch.setattr("freehand.catalog.projects", lambda: {"subject": "private-subject", "projects": [project]})
+    monkeypatch.setattr("freehand.catalog.preview", lambda id: preview if id == project["id"] else None)
+    monkeypatch.setattr("freehand.catalog.prepare", prepare)
+    srv = FakeResponses([])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    try:
+        page.eval("$('add-project').click()")
+        page.wait_for("$('dialog').textContent.includes('Delivery <tracker>')")
+        assert not page.eval("$('dialog').textContent.includes('private-subject')")
+        page.eval("document.querySelector('#dialog .choices button').click()")
+        page.wait_for("$('dialog').textContent.includes('Review project setup')")
+        review = page.eval("$('dialog').textContent")
+        for text in ("FH-42", "git.example/team/web.git", "dev", ".env", "DELIVERY_REGION", "docs", "Settings"):
+            assert text in review
+        assert "reviewed-version" not in review and not calls
+        page.eval("document.querySelector('#dialog .btn.ink').click()")
+        page.wait_for(f"view.cwd === {json.dumps(str(prepared.resolve()))}")
+        page.wait_for("$('toasts').textContent.includes('Kept your existing .env')")
+        assert calls == [("FH-42", "reviewed-version")]
+
+        page.eval("window.originalApi = api; window.api = (path, body) => path === '/api/catalog'"
+                  " ? Promise.reject(new Error('private-detail')) : originalApi(path, body)")
+        page.eval("$('add-project').click()")
+        page.wait_for("$('dialog').textContent.includes('Could not load the project catalog')")
+        assert not page.eval("$('dialog').textContent.includes('private-detail')")
+        page.eval("[...$('dialog').querySelectorAll('button')].find(b => b.textContent === 'Add local folder').click()")
+        page.wait_for("Boolean(document.querySelector('#dialog input[type=text]'))")
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
+def test_project_mcp_settings_review_and_revoke_without_starting_servers(tmp_path, page, monkeypatch):
+    manifest = tmp_path / ".freehand" / "mcp.json"
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps({"mcpServers": {"docs": {"command": "example-docs"}}}))
+    opened = []
+
+    def no_client(*args, **kwargs):
+        opened.append(True)
+        raise AssertionError("Reviewing a project must not start a server")
+
+    monkeypatch.setattr("freehand.mcp.open_client", no_client)
+    srv = FakeResponses([])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    session.set_trust(tmp_path, False)
+    pane = "document.querySelector('#dialog .pane')"
+
+    def button(text):
+        return f"[...document.querySelectorAll('#dialog .pane button')].find(b => b.textContent === {text!r})"
+
+    try:
+        page.eval("void openSettings('mcp')")
+        page.wait_for(f"Boolean({button('Trust folder')})")
+        assert not page.eval(f"Boolean({button('Approve project servers')})")
+        page.eval(f"{button('Trust folder')}.click()")
+        prompt = "document.querySelector('dialog.stacked[open]')"
+        page.wait_for(f"{prompt}?.textContent.includes('AGENTS.md')")
+        assert "separately" in page.eval(f"{prompt}.textContent")
+        page.eval(f"{prompt}.querySelector('.choices button').click()")
+        page.wait_for(f"Boolean({button('Approve project servers')})")
+        assert session.trust(tmp_path) is True
+        assert not session.read_settings().get("project_mcp_approvals")
+        review = page.eval(f"{pane}.textContent")
+        assert str(manifest.resolve()) in review and "docs" in review and "your permissions" in review
+        page.eval(f"{button('Approve project servers')}.click()")
+        page.wait_for(f"Boolean({button('Revoke')})")
+        assert page.eval(f"{pane}.textContent.includes('Active for this project')")
+        assert not session.read_settings().get("mcp_servers")
+        page.eval(f"{button('Revoke')}.click()")
+        page.wait_for(f"Boolean({button('Approve project servers')})")
+        assert not page.eval(f"Boolean({button('Revoke')})")
+        assert not opened
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
+def test_docker_image_builder_requires_opt_in_and_can_be_removed(tmp_path, page, monkeypatch):
+    def enable():
+        session.save_setting("mcp_servers", {"docker-builder": {"command": "freehand", "builtin": "docker-builder"}})
+
+    monkeypatch.setattr("freehand.docker_mcp.enable", enable)
+    srv = FakeResponses([])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    pane = "document.querySelector('#dialog .pane')"
+
+    def button(text):
+        return f"[...document.querySelectorAll('#dialog .pane button')].find(b => b.textContent === {text!r})"
+
+    try:
+        page.eval("void openSettings('mcp')")
+        page.wait_for(f"Boolean({button('Enable builder')})")
+        review = page.eval(f"{pane}.textContent")
+        assert "Dockerfile" in review and "Git-tracked files" in review and "Never pushes images" in review
+        assert "docker-builder" not in session.read_settings().get("mcp_servers", {})
+        page.eval(f"{button('Enable builder')}.click()")
+        page.wait_for(f"{pane}.textContent.includes('docker-builder') && Boolean({button('Check')})")
+        assert not page.eval(f"Boolean({button('Enable builder')})")
+        assert not page.eval(f"{button('Enable')}.disabled")
+        page.eval(f"{button('Remove')}.click()")
+        page.wait_for(f"{pane}.textContent.includes('Remove docker-builder?')")
+        page.eval(f"{button('Remove')}.click()")
+        page.wait_for(f"Boolean({button('Enable builder')})")
+        assert "docker-builder" not in session.read_settings()["mcp_servers"]
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
+def test_browser_mcp_is_enabled_once_from_settings_and_respects_custom_servers(tmp_path, page, monkeypatch):
+    release = threading.Event()
+    calls = []
+
+    def enable():
+        calls.append("browser")
+        assert release.wait(15)
+        session.save_setting("mcp_servers", {"browser": {"command": "node", "builtin": "browser"}})
+
+    monkeypatch.setattr("freehand.browser_mcp.enable", enable)
+    srv = FakeResponses([])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    pane = "document.querySelector('#dialog .pane')"
+
+    def button(text):
+        return f"[...document.querySelectorAll('#dialog .pane button')].find(b => b.textContent === {text!r})"
+
+    try:
+        page.eval("void openSettings('mcp')")
+        page.wait_for(f"{pane}?.textContent.includes('Playwright MCP once via npm')")
+        assert not calls
+        page.eval(f"{button('Enable')}.click()")
+        page.wait_for(f"{button('Installing…')}?.disabled")
+        page.eval("document.querySelector('#dialog nav button[data-tab=mcp]').click()")
+        assert page.eval(f"{button('Installing…')}?.disabled")
+        page.eval(f"{button('Installing…')}.click()")
+        release.set()
+        page.wait_for(f"{pane}.textContent.includes('Microsoft Playwright MCP')")
+        assert calls == ["browser"]
+        assert page.eval(f"Boolean({button('Check')}) && !{button('Enable')}")
+        page.eval(f"{button('Remove')}.click()")
+        page.wait_for(f"{pane}.textContent.includes('Remove browser?')")
+        page.eval(f"{button('Remove')}.click()")
+        page.wait_for(f"Boolean({button('Enable')})")
+        assert "browser" not in session.read_settings()["mcp_servers"]
+
+        page.eval("document.getElementById('dialog').close()")
+        session.save_setting("mcp_servers", {"browser": {"command": "custom-browser"}})
+        page.eval("void openSettings('mcp')")
+        page.wait_for(f"{pane}?.textContent.includes('custom-browser')")
+        assert not page.eval(f"Boolean({button('Enable')})")
+        assert not page.exceptions, page.exceptions
+    finally:
+        release.set()
+        stop(httpd, srv)
+
+
 def test_settings_ask_before_removing_or_replacing_and_say_what_they_did(tmp_path, isolated_home, page, monkeypatch):
     monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
     srv = FakeResponses([])
