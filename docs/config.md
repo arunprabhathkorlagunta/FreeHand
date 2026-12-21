@@ -44,6 +44,8 @@ replaced by defaults and never written over.
 | `retry_budget_s` | seconds or `null` | `null` | optional cap on accumulated retry waits, excluding request time |
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
+| `project_catalog` | object | optional | Workspace parent for the [project catalog](project-catalog.md) |
+| `project_mcp_approvals` | folder to file digest | none | Approved [MCP files](usage.md#project-servers) |
 
 `model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
 file; a session started with another `--provider` does not take them.
@@ -406,8 +408,7 @@ An entry of `mcp_servers` is `{"command": "...", "args": [...], "env": {...}}` f
 or `{"url": "...", "headers": {...}}` for one over HTTP. `${NAME}` in `env` and `headers` values is read from the
 environment at each call.
 
-## There is no project configuration
+## Project configuration
 
-A repository cannot change Freehand's settings: a file in it could point requests (and your key) at another
-server, add a hook, or add an MCP server. What a repository can give the model is instructions
-(`AGENTS.md`) and skills, and only in a folder you trust.
+A trusted folder can supply instructions and skills. Its [MCP file](usage.md#project-servers) needs separate
+approval. Project files cannot change your model provider, API address, catalog endpoint or hooks.

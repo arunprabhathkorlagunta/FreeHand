@@ -1,0 +1,390 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FreeHand Project Catalog",
+    "version": "1.0.0",
+    "description": "The catalog checks membership on each read. FreeHand accepts up to 1 MiB of JSON."
+  },
+  "servers": [
+    {"url": "http://127.0.0.1:8765", "description": "Local proof of concept"},
+    {
+      "url": "https://catalog.example.org",
+      "description": "Production placeholder. Set the catalog origin in the client build."
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "paths": {
+    "/v1/projects": {
+      "get": {
+        "operationId": "listProjects",
+        "summary": "List projects available to the signed-in user",
+        "description": "The service derives the subject from the bearer token. An empty list is a successful response.",
+        "responses": {
+          "200": {
+            "description": "Current memberships in project ID order.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ProjectList"},
+                "example": {
+                  "subject": "maya",
+                  "projects": [
+                    {"id": "WEB-42", "name": "Order portal"}
+                  ]
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/projects/{id}/config": {
+      "get": {
+        "operationId": "getProjectConfiguration",
+        "summary": "Read a member's project configuration",
+        "description": "The service checks membership again and adds the caller's assigned development login.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Case-sensitive project ID from the user's list.",
+            "schema": {"$ref": "#/components/schemas/Identifier"},
+            "example": "WEB-42"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The requested project, its development settings and its MCP declarations.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ProjectConfiguration"},
+                "example": {
+                  "subject": "maya",
+                  "id": "WEB-42",
+                  "name": "Order portal",
+                  "repositories": [
+                    {
+                      "name": "web",
+                      "url": "https://git.example.org/orders/web.git",
+                      "branch": "main"
+                    },
+                    {"name": "api", "url": "ssh://git@git.example.org/orders/api.git"}
+                  ],
+                  "dev": {
+                    "env": {"APP_ENV": "dev", "ORDERS_API_URL": "https://dev.example.org/api"},
+                    "login": {
+                      "environment": "dev",
+                      "url": "https://dev.example.org/sign-in",
+                      "username": "maya@example.org"
+                    }
+                  },
+                  "mcpServers": {
+                    "orderStatus": {
+                      "type": "http",
+                      "url": "https://mcp.example.org/orders",
+                      "headers": {"Accept-Language": "en"}
+                    },
+                    "repositoryGuide": {
+                      "type": "stdio",
+                      "command": "node",
+                      "args": ["api/tools/guide.mjs"],
+                      "env": {"APP_ENV": "dev"}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Supply one Authorization header with the user's project token. Keep the token out of URLs."
+      }
+    },
+    "headers": {
+      "NoStore": {
+        "required": true,
+        "schema": {"type": "string", "const": "no-store"}
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "The bearer token is missing, malformed or invalid.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+          "WWW-Authenticate": {
+            "required": true,
+            "schema": {"type": "string", "const": "Bearer"}
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["error"],
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": ["Bearer token required.", "Invalid bearer token."]
+                }
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Unknown route, unknown project or no current membership. The service gives the same response.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["error"],
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": ["Project or route not found."]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "The catalog cannot read the database or stored configuration.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/NoStore"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["error"],
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": ["Project catalog unavailable."]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Identifier": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+        "maxLength": 64,
+        "description": "Case-sensitive v1 identifier for a subject, project or repository folder."
+      },
+      "DisplayName": {
+        "type": "string",
+        "pattern": "\\S",
+        "minLength": 1,
+        "maxLength": 128,
+        "description": "Printable single-line text with at least one non-space character.",
+        "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"}
+      },
+      "ProjectList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["subject", "projects"],
+        "properties": {
+          "subject": {"$ref": "#/components/schemas/Identifier"},
+          "projects": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Project"}
+          }
+        }
+      },
+      "Project": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/DisplayName"}
+        }
+      },
+      "ProjectConfiguration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["subject", "id", "name", "repositories", "dev", "mcpServers"],
+        "properties": {
+          "subject": {"$ref": "#/components/schemas/Identifier"},
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/DisplayName"},
+          "repositories": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "description": "Folder names must be unique ignoring case.",
+            "items": {"$ref": "#/components/schemas/Repository"}
+          },
+          "dev": {"$ref": "#/components/schemas/Development"},
+          "mcpServers": {"$ref": "#/components/schemas/McpServers"}
+        }
+      },
+      "Repository": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "url"],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Identifier"},
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Git clone URL. Local file URLs require an explicitly enabled loopback demo.",
+            "anyOf": [
+              {"pattern": "^(https://|ssh://git@)[A-Za-z0-9.-]+(:[0-9]+)?/[\\w./-]+$"},
+              {"pattern": "^file:///[\\w./%-]+$"}
+            ]
+          },
+          "branch": {
+            "type": "string",
+            "pattern": "^(?!.*\\.\\.)\\w[\\w./-]{0,200}$",
+            "description": "Omit to clone the repository's default branch."
+          }
+        }
+      },
+      "Development": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["env"],
+        "properties": {
+          "env": {
+            "type": "object",
+            "description": "Nonsecret development values for a local .env file. FreeHand preserves an existing file.",
+            "propertyNames": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z_0-9]*$"},
+            "additionalProperties": {"type": "string", "pattern": "^[\\w.:/@%+,=-]*$"}
+          },
+          "login": {"$ref": "#/components/schemas/DevLogin"}
+        }
+      },
+      "DevLogin": {
+        "description": "A separate database record ties the login to this user and project. Never include a password.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "url", "username"],
+        "properties": {
+          "environment": {"type": "string", "const": "dev"},
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "The origin must match the client build's allowlist. Omit credentials, query and fragment.",
+            "anyOf": [
+              {"pattern": "^https://[^/\\s@?#\\\\]+(/[^\\s?#\\\\]*)?$"},
+              {
+                "pattern": "^http://(127\\.0\\.0\\.1|localhost|\\[::1\\])(:[0-9]+)?(/[^\\s?#\\\\]*)?$"
+              }
+            ]
+          },
+          "username": {"$ref": "#/components/schemas/DisplayName"}
+        }
+      },
+      "McpServers": {
+        "type": "object",
+        "maxProperties": 32,
+        "description": "Review .freehand/mcp.json and approve it separately after trusting the folder.",
+        "propertyNames": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "not": {"enum": ["browser", "docker-builder"]}
+        },
+        "additionalProperties": {
+          "oneOf": [
+            {"$ref": "#/components/schemas/StdioServer"},
+            {"$ref": "#/components/schemas/HttpServer"}
+          ]
+        }
+      },
+      "McpString": {
+        "type": "string",
+        "not": {"pattern": "\\u0000"}
+      },
+      "StdioServer": {
+        "description": "An approved command runs with the user's permissions in the project root.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command"],
+        "properties": {
+          "type": {"type": "string", "const": "stdio"},
+          "command": {
+            "type": "string",
+            "pattern": "^(?=.*\\S)([^\\s\\u0000]+|[^\\r\\n\\u0000]*/[^\\r\\n\\u0000]*)$",
+            "description": "Executable name or path. Supply arguments separately."
+          },
+          "args": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/McpString"}
+          },
+          "env": {
+            "type": "object",
+            "description": "Use environment references for sensitive values. Keep secrets out of the manifest.",
+            "propertyNames": {"type": "string", "pattern": "^[^=\\u0000]+$"},
+            "additionalProperties": {"$ref": "#/components/schemas/McpString"}
+          },
+          "disabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Disabled entries remain in the file and are skipped when loading servers."
+          }
+        }
+      },
+      "HttpServer": {
+        "description": "An HTTP MCP endpoint. FreeHand infers the transport from url when type is absent.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url"],
+        "properties": {
+          "type": {"type": "string", "const": "http"},
+          "url": {
+            "type": "string",
+            "pattern": "^https?://[^/\\s@#?\\\\]+([/?][^\\s#\\\\]*)?$",
+            "format": "uri",
+            "description": "Omit credentials and fragments. Use a valid nonzero port when specified."
+          },
+          "headers": {
+            "type": "object",
+            "description": "Header names must be unique ignoring case. Keep credentials out of the configuration.",
+            "propertyNames": {"type": "string", "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"},
+            "additionalProperties": {"type": "string", "pattern": "^[^\\r\\n\\u0000]*$"}
+          },
+          "disabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Disabled entries remain in the file and are skipped when loading servers."
+          }
+        }
+      }
+    }
+  }
+}

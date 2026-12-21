@@ -3848,29 +3848,51 @@ function watchServer(id, stream) {
   setTimeout(check, 1000);
 }
 
+// Repository-supplied text must stay literal, including server names that match translated labels.
+function showProjectMcp(box, project) {
+  box.append(el("p", "tools raw", project.path));
+  if (project.error) {
+    box.append(el("p", "lede warn raw", project.error));
+    return;
+  }
+  if (!project.names?.length) {
+    box.append(el("p", "", "No project servers configured."));
+    return;
+  }
+  box.append(el("p", "tools raw", project.names.join(", ")));
+}
+
+function askFolderTrust(path, project) {
+  const about = el("div");
+  const folder = el("div", "trust-folder raw");
+  folder.title = path;
+  folder.append(icon("folder"), el("span", "", short(path)));
+  about.append(folder, el("p", "", "Either way, commands run with your permissions: Freehand has no sandbox. "
+    + "Use a container for code you do not trust."));
+  if (project) showProjectMcp(about, project);
+  if (project?.names?.length && !project.error) {
+    about.append(el("p", "", "Review and approve these servers separately in Settings → MCP servers."));
+  }
+  return choose("Do you trust the files in this folder?", about, [
+    { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
+    { value: false, label: "No", detail: "Its AGENTS.md and project skills are left out" }]);
+}
+
 async function createSession() {
+  const location = locationBody();
   const extra = window.freehandNewSession?.() || {};      // a worktree of its own, chosen under the message
   const made = (id) => {
     dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
     return id;
   };
   try {
-    return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);
+    return made((await api("/api/sessions", { ...location, ...extra })).id);
   } catch (err) {
     if (err.code !== "needs_trust") throw err;
-    // the folder on a line of its own, where it can be read, and what trusting it does and does not mean
-    const about = el("div");
-    const folder = el("div", "trust-folder");
-    folder.title = err.project;
-    folder.append(icon("folder"), el("span", "", short(err.project)));
-    about.append(folder, el("p", "", "Either way, commands run with your permissions: Freehand has no sandbox. "
-      + "Use a container for code you do not trust."));
-    const trusted = await choose("Do you trust the files in this folder?", about, [
-      { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
-      { value: false, label: "No", detail: "Its AGENTS.md and project skills are left out" }]);
+    const trusted = await askFolderTrust(err.project, err.project_mcp);
     if (trusted === null) return null;
-    await api("/api/trust", { cwd: view.cwd, trusted });
-    return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);
+    await api("/api/trust", { ...location, trusted });
+    return made((await api("/api/sessions", { ...location, ...extra })).id);
   }
 }
 
@@ -5785,8 +5807,8 @@ function toggle(on, change, label) {
   return button;
 }
 
-// An npm install can outlast the settings window that started it.
-let browserInstall = null;
+// Enabling a built-in server can outlast the settings window that started it.
+let mcpInstall = null;
 
 // *adding*: open Models on adding a connection, to that service ("pick" for the list of them)
 async function openSettings(tab = null, adding = null) {
@@ -5797,6 +5819,7 @@ async function openSettings(tab = null, adding = null) {
   if (!SETTINGS_HEADS[tab]) tab = "defaults";
   let data = null, loadError = null;
   const settingsUrl = withCwd("/api/settings"), settingsLocation = locationBody();
+  const settingsRoot = view.overview?.project || settingsLocation.cwd;
   let poll = 0;
   // a question asked in place (a dialog cannot open over this one): what would be removed or replaced
   let confirming = null, notifyNote = "";
@@ -5995,7 +6018,41 @@ async function openSettings(tab = null, adding = null) {
         window.freehandWorkbench?.render("limits", limits);
       },
       mcp() {
-        pane.append(el("h3", "", "Servers"));
+        const project = data.project_mcp;
+        if (project) {
+          pane.append(el("h3", "", "Project servers"));
+          showProjectMcp(pane, project);
+          if (!project.error && project.names?.length) {
+            if (!project.trusted) {
+              const trust = el("button", "btn", "Trust folder");
+              trust.type = "button";
+              trust.addEventListener("click", async () => {
+                if (!await askFolderTrust(settingsRoot, project) || !alive()) return;
+                trust.disabled = true;
+                try {
+                  await api("/api/trust", { ...settingsLocation, trusted: true });
+                  if (alive()) await load();
+                } catch (error) {
+                  trust.disabled = false;
+                  toast(error.message);
+                }
+              });
+              pane.append(card("Trust this folder before approving project servers.", "", trust));
+            } else if (project.approved || project.digest) {
+              const action = el("button", project.approved ? "btn danger" : "btn ink",
+                project.approved ? "Revoke" : "Approve project servers");
+              action.type = "button";
+              action.addEventListener("click", async () => {
+                action.disabled = true;
+                const body = project.approved ? { revoke_project: true } : { approve_project: project.digest };
+                if (!await post("/api/mcp", body)) action.disabled = false;
+              });
+              const title = project.approved ? "Active for this project" : "Review .freehand/mcp.json before approving";
+              pane.append(card(title, "Server commands from this repository run with your permissions.", action));
+            }
+          }
+        }
+        pane.append(el("h3", "", project ? "Personal servers" : "Servers"));
         for (const server of data.mcp) {
           const tools = el("div", "tools");
           const check = el("button", "btn", "Check");
@@ -6019,24 +6076,38 @@ async function openSettings(tab = null, adding = null) {
           row.querySelector(".what span")?.classList.add("mono");
           pane.append(row, tools);
         }
-        if (!data.mcp.length) pane.append(el("div", "card empty", "No MCP servers yet."));
-        pane.append(el("h3", "", "Add a server"));
-        if (!data.mcp.some((server) => server.name === "browser")) {
-          const enable = el("button", "btn", browserInstall ? "Installing…" : "Enable");
-          enable.type = "button";
-          enable.disabled = Boolean(browserInstall);
-          enable.addEventListener("click", async () => {
-            if (browserInstall) return;
-            browserInstall = post("/api/mcp", { enable: "browser" });
-            draw();
-            const ok = await browserInstall;
-            browserInstall = null;
-            if (ok) toast("Browser enabled for new conversations");
-            else if (tab === "mcp") draw();
-          });
-          pane.append(card("Browser", "Let Freehand control a visible Chrome window in any project. "
-            + "Requires Chrome and Node.js 20+. Setup downloads Playwright MCP once via npm.", enable));
+        if (!data.mcp.length) {
+          pane.append(el("div", "card empty", project ? "No personal servers yet." : "No MCP servers yet."));
         }
+        pane.append(el("h3", "", "Add a server"));
+        const offer = ({ name, title, detail, action, progress, saved }) => {
+          if (data.mcp.some((server) => server.name === name)) return;
+          const enable = el("button", "btn", mcpInstall?.name === name ? progress : action);
+          enable.type = "button";
+          enable.disabled = Boolean(mcpInstall);
+          enable.addEventListener("click", async () => {
+            if (mcpInstall) return;
+            mcpInstall = { name, request: post("/api/mcp", { enable: name }) };
+            draw();
+            const ok = await mcpInstall.request;
+            mcpInstall = null;
+            if (ok) toast(saved);
+            if (tab === "mcp") draw();
+          });
+          pane.append(card(title, detail, enable));
+        };
+        offer({
+          name: "browser", title: "Browser", action: "Enable", progress: "Installing…",
+          saved: "Browser enabled for new conversations",
+          detail: "Let Freehand control a visible Chrome window in any project. "
+            + "Requires Chrome and Node.js 20+. Setup downloads Playwright MCP once via npm.",
+        });
+        offer({
+          name: "docker-builder", title: "Docker image builder", action: "Enable builder", progress: "Enabling…",
+          saved: "Docker image builder enabled for new conversations",
+          detail: "Requires Docker. Runs Dockerfile instructions on your local engine using Git-tracked files "
+            + "in trusted projects. Never pushes images.",
+        });
         const form = el("form");
         const field = (label, detail, placeholder, key) => {
           const wrap = el("label", "wb-field"), node = el("input"), name = el("span", "", label);
@@ -6190,7 +6261,7 @@ async function openSettings(tab = null, adding = null) {
       } finally { pane.removeAttribute("aria-busy"); }
     };
     void load();
-    browserInstall?.then(() => { if (alive()) void load(); });
+    mcpInstall?.request.then(() => { if (alive()) void load(); });
   }, "wide settings");
   clearInterval(poll);
   if (data) view.notify = data.values.notify;
@@ -6510,7 +6581,93 @@ const newConversation = () => {
   drawSideButtons();
   return openFolder(null);
 };
+function reviewCatalogProject(project) {
+  const details = el("div");
+  details.append(el("p", "raw", project.name + " · " + project.id));
+  const repositories = project.repositories.map((repo) => {
+    const branch = repo.branch ? " · " + repo.branch : "";
+    const url = new URL(repo.url);
+    return repo.name + branch + "\n" + url.host + url.pathname;
+  });
+  details.append(el("p", "", "Freehand will clone missing repositories."),
+    el("p", "tools raw", repositories.join("\n")),
+    el("p", "", "Freehand creates a local .env for development values and keeps any existing .env."));
+  if (project.environment.length) details.append(el("p", "tools raw", project.environment.join(", ")));
+  if (project.servers.length) {
+    details.append(el("p", "", "Approve project servers separately in Settings → MCP servers."),
+      el("p", "tools raw", project.servers.join(", ")));
+  }
+  if (project.dev_login) {
+    details.append(el("p", "", "Run freehand projects login in the workspace to open DEV sign-in with Browser."));
+  }
+  return details;
+}
+
+function pickCatalogProject() {
+  return openDialog((box, done) => {
+    const title = el("h2", "", "Choose a project");
+    const status = el("p", "", "Loading projects…");
+    status.setAttribute("role", "status");
+    const list = el("div", "choices"), row = el("div", "row");
+    const cancel = el("button", "btn", "Cancel"), local = el("button", "btn", "Add local folder");
+    cancel.addEventListener("click", () => done(null));
+    local.addEventListener("click", () => done("local"));
+    row.append(cancel, local);
+    box.append(title, status, list, row);
+    const failed = () => {
+      if (dialogResolve !== done) return;
+      status.textContent = "Could not load the project catalog. Try again or add a local folder.";
+    };
+    const preview = async (id) => {
+      list.replaceChildren();
+      status.textContent = "Loading project details…";
+      try {
+        const project = await api("/api/catalog/" + encodeURIComponent(id));
+        if (dialogResolve !== done) return;
+        title.textContent = "Review project setup";
+        status.replaceWith(reviewCatalogProject(project));
+        const setup = el("button", "btn ink", "Set up project");
+        setup.addEventListener("click", () => done({ id, digest: project.digest }));
+        row.replaceChildren(cancel, setup);
+        cancel.focus();
+      } catch { failed(); }
+    };
+    api("/api/catalog").then(({ projects }) => {
+      if (dialogResolve !== done) return;
+      status.hidden = projects.length > 0;
+      status.textContent = "No projects are assigned to you.";
+      for (const project of projects) {
+        const option = el("button", "raw", project.name);
+        option.append(el("small", "", project.id));
+        option.addEventListener("click", () => { status.hidden = false; preview(project.id); });
+        list.append(option);
+      }
+    }).catch(failed);
+  });
+}
+
+let preparingProject = false;
 const addProject = guard(async (folder) => {
+  if (!folder && view.overview?.project_catalog) {
+    if (preparingProject) { toast("Setting up project…"); return; }
+    const selection = await pickCatalogProject();
+    if (!selection) return;
+    if (selection !== "local") {
+      preparingProject = true;
+      const progress = toast("Setting up project…");
+      try {
+        const result = await api("/api/catalog", selection);
+        await openFolder(result.path);
+        if (result.env_preserved) toast("Kept your existing .env");
+      } catch {
+        notice("Could not set up the project. Review the latest project details and try again.");
+      } finally {
+        progress.remove();
+        preparingProject = false;
+      }
+      return;
+    }
+  }
   const picked = folder || (desktop ? await desktop.pickFolder()
     : await askText("Add a project", "A folder on this machine to work in, as a path.", view.cwd || "",
                     { action: "Add" }));

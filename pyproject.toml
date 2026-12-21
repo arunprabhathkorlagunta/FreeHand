@@ -52,7 +52,8 @@ version = { attr = "freehand.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-freehand = ["prompt.md", "model-icons.json", "model-icons.LICENSE", "model-metadata.json", "runtime/*.sh", "web/*"]
+freehand = ["prompt.md", "project_schema.sql", "model-icons.json", "model-icons.LICENSE", "model-metadata.json",
+            "runtime/*.sh", "web/*"]
 "freehand.browser_mcp" = ["package.json", "package-lock.json", "show-actions.cjs"]
 
 [tool.pytest.ini_options]

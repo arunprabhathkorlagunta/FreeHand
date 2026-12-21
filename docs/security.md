@@ -36,15 +36,21 @@ boundary around Freehand, and inside it every decision is the model's.
   everything the model saw, including any secret a command printed.
 - **The browser interface is local.** `freehand web` listens on 127.0.0.1 and answers only requests that carry the
   token in the address it prints. Whoever has that address while it runs can run commands as you.
-- **MCP servers are yours.** They come from your own `config.json` or, in ACP sessions, from the connected client,
-  never automatically from a repository. A call runs with your permissions like any other command. Client-supplied
-  MCP connection details remain session-local; tool results can still contain secrets and become part of history.
+- **MCP permissions.** Personal and ACP servers can coexist with an approved [project file](usage.md#project-servers).
+  A server runs with your permissions. Review its executable, dependencies, arguments, environment and destinations.
+  File approval covers the manifest bytes only. Code named by an unchanged command can still change.
+  MCP results, including sensitive data, can become part of history.
+- **Project catalog.** Membership controls downloads, managed MCP calls and DEV sign-in. Revocation cannot recall files,
+  sessions or already issued credentials. Enforce access independently at each service. A working folder and the
+  Browser and Docker controls provide no sandbox. Use separate OS accounts or isolated environments when needed.
 - **ACP clients are trusted local applications.** `freehand acp` accepts commands and session MCP servers from the
   client that started it. It adds no sandbox and does not use ACP permission prompts or a client's filesystem and
   terminal tools. Client-injected stdio MCP servers execute as you; an editor's approval UI is not a boundary around
   Freehand commands. See [acp.md](acp.md) for the supported capabilities and connection lifetime.
 - **No telemetry.** Freehand sends no analytics or usage reports. Beyond the model service you configure and the MCP
   servers you add, the only external requests are:
+  - when using the [project catalog](project-catalog.md), project queries, repository clones and DEV sign-in,
+    plus npm during Browser setup and any network requests made by a Docker build you start;
   - in the web and desktop interfaces, public web links in replies load site favicons from Google's favicon service
     (`https://www.google.com/s2/favicons`, sent with `no-referrer`; private/internal hosts, IP addresses and major code
     hosts are never sent, and model brand icons are bundled locally);
