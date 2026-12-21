@@ -71,6 +71,8 @@ def servers(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def describe(spec: dict[str, Any]) -> str:
+    if spec.get("builtin") == "browser":
+        return "Microsoft Playwright MCP"
     if spec.get("url"):
         return str(spec["url"])
     return " ".join([str(spec["command"]), *map(str, spec.get("args") or [])])
@@ -293,10 +295,14 @@ class Client:
 
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:
     """Stable Unix socket path for a persistent stdio server (changes when its command, args or env change)."""
-    sig = hashlib.sha256(json.dumps({
+    identity = {
         "command": spec.get("command"), "args": spec.get("args") or [],
         "cwd": spec.get("cwd"), "env": {str(k): expand(v) for k, v in sorted((spec.get("env") or {}).items())},
-    }, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    }
+    if spec.get("builtin") == "browser":
+        # The registration is global. Cookies and active tabs belong to one session in one directory.
+        identity.update(project=os.getcwd(), session=os.environ.get("FREEHAND_SESSION"))
+    sig = hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     root = auth.home() / "mcp"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Unix socket paths are limited (~104 bytes on macOS), so keep the basename short.

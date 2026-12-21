@@ -5785,6 +5785,9 @@ function toggle(on, change, label) {
   return button;
 }
 
+// An npm install can outlast the settings window that started it.
+let browserInstall = null;
+
 // *adding*: open Models on adding a connection, to that service ("pick" for the list of them)
 async function openSettings(tab = null, adding = null) {
   // the models page while there is none to talk to; the general one after
@@ -6018,6 +6021,22 @@ async function openSettings(tab = null, adding = null) {
         }
         if (!data.mcp.length) pane.append(el("div", "card empty", "No MCP servers yet."));
         pane.append(el("h3", "", "Add a server"));
+        if (!data.mcp.some((server) => server.name === "browser")) {
+          const enable = el("button", "btn", browserInstall ? "Installing…" : "Enable");
+          enable.type = "button";
+          enable.disabled = Boolean(browserInstall);
+          enable.addEventListener("click", async () => {
+            if (browserInstall) return;
+            browserInstall = post("/api/mcp", { enable: "browser" });
+            draw();
+            const ok = await browserInstall;
+            browserInstall = null;
+            if (ok) toast("Browser enabled for new conversations");
+            else if (tab === "mcp") draw();
+          });
+          pane.append(card("Browser", "Let Freehand control a visible Chrome window in any project. "
+            + "Requires Chrome and Node.js 20+. Setup downloads Playwright MCP once via npm.", enable));
+        }
         const form = el("form");
         const field = (label, detail, placeholder, key) => {
           const wrap = el("label", "wb-field"), node = el("input"), name = el("span", "", label);
@@ -6171,6 +6190,7 @@ async function openSettings(tab = null, adding = null) {
       } finally { pane.removeAttribute("aria-busy"); }
     };
     void load();
+    browserInstall?.then(() => { if (alive()) void load(); });
   }, "wide settings");
   clearInterval(poll);
   if (data) view.notify = data.values.notify;

@@ -851,6 +851,15 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
     action = args.action or "list"
+    if action == "enable":
+        from freehand import browser_mcp
+        try:
+            browser_mcp.enable()
+        except (mcp.McpError, session.SettingsError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print("Browser enabled for new sessions across projects. Check with `freehand mcp tools browser`.")
+        return 0
     if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
         from freehand import acp_mcp
         try:
@@ -1298,10 +1307,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="--request: write to this file instead of stdout")
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
-    p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
+    p = sub.add_parser("mcp", help="MCP servers: list, enable, add, remove, inspect tools or call one")
     p.set_defaults(func=cmd_mcp)
     m = p.add_subparsers(dest="action")
     m.add_parser("list", help="the servers in config.json")
+    enable = m.add_parser("enable", help="install Playwright MCP with npm and enable it for all projects")
+    enable.add_argument("server", choices=["browser"])
     a = m.add_parser("add", help="add a server: `add NAME -- COMMAND [ARGS...]` or `add NAME --url URL`")
     a.add_argument("server", metavar="NAME")
     a.add_argument("--url", help="a server reached over HTTP")

@@ -587,6 +587,19 @@ def test_the_page_is_told_which_service_new_sessions_use_and_making_one_default_
     assert client.request("/api/provider", {"service": "nowhere"})[0] == 400
 
 
+def test_browser_mcp_setup_is_explicit_and_refuses_unknown_names(client, monkeypatch):
+    from freehand import browser_mcp
+    monkeypatch.setattr(browser_mcp, "_install", lambda: {"command": "node", "builtin": "browser"})
+    assert client.request("/api/mcp", {"enable": "unknown"})[0] == 400
+    assert "mcp_servers" not in session.read_settings()
+    status, shown = client.request("/api/mcp", {"enable": "browser"})
+    assert status == 200
+    assert shown["mcp"] == [{"kind": "builtin", "name": "browser", "target": "Microsoft Playwright MCP"}]
+    session.save_setting("mcp_servers", {"browser": {"command": "custom"}})
+    assert client.request("/api/mcp", {"enable": "browser"})[0] == 409
+    assert session.read_settings()["mcp_servers"]["browser"] == {"command": "custom"}
+
+
 def test_mcp_servers_are_added_asked_and_removed_from_the_page(tmp_path, client):
     from test_mcp import STDIO_SERVER
     script = tmp_path / "fake_mcp.py"

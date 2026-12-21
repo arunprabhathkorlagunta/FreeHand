@@ -174,6 +174,32 @@ context before that, and a session without servers starts as it always did.
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
 this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
 
+### Browser automation
+
+Browser is off by default. Enable it once for all projects in **Settings → MCP servers → Browser** or use the terminal.
+
+```bash
+freehand mcp enable browser
+freehand mcp tools browser
+```
+
+Enablement downloads Microsoft's [Playwright MCP](https://github.com/microsoft/playwright-mcp) with npm.
+Use Node.js 20 or later and Google Chrome on the Freehand host. On Windows use Linux Chrome in WSL2 with WSLg.
+Dependencies live under the Freehand home directory. No project installation or configuration file is required.
+New sessions see the server as `browser`. The first browser action opens a visible Chrome window.
+For example, ask Freehand to open a local app, inspect its controls, and follow a link while you watch.
+
+The pointer moves to each click and highlights the target. The server keeps tabs and cookies between calls within
+the same session and working directory. Switching projects or starting a new session gets a separate browser.
+Close the run with `freehand mcp call browser browser_close`. An idle server expires after five minutes.
+Run `freehand mcp enable browser` again after updating Freehand to pick up the bundled version.
+Use **Remove** or `freehand mcp remove browser` to unregister it.
+
+Keep application-specific procedures and assertions in project skills. Ask the agent to pause for manual login
+and wait for you to say when to resume. Never paste credentials into the chat. Automatic page snapshots are off.
+Explicit snapshots, screenshots and network tools can still reveal sensitive information. The server can interact
+with signed-in applications and run code on the host. Use a trusted workspace and a low-privilege account.
+
 ## In a browser, and the desktop app
 
 ```bash

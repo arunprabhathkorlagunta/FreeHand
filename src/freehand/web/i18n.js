@@ -477,6 +477,12 @@
     ["Notifications are blocked for this page: allow them in the browser's settings for this site, then turn "
       + "this on again."]: "此页面的通知已被阻止：请在浏览器的站点设置中允许通知，然后再次开启。",
     "Servers": "服务器", "No MCP servers yet.": "还没有 MCP 服务器。",
+    "Browser": "浏览器", "Enable": "启用", "Installing…": "正在安装…",
+    "Browser enabled for new conversations": "已为新会话启用浏览器",
+    ["Let Freehand control a visible Chrome window in any project. "
+      + "Requires Chrome and Node.js 20+. Setup downloads Playwright MCP once via npm."]:
+      "让 Freehand 在任意项目中操作可见的 Chrome 窗口。需安装 Chrome 和 Node.js 20 或更高版本。"
+      + "首次设置时会通过 npm 下载 Playwright MCP。",
     "How the model refers to it": "模型如何称呼它", "Command or address": "命令或地址",
     "What starts it, or its http(s) address": "启动它的命令，或它的 http(s) 地址", "Environment": "环境变量",
     "NAME=VALUE pairs (headers, for an address)": "NAME=VALUE 形式（地址则为请求头）", "Add server": "添加服务器",

@@ -261,6 +261,53 @@ def test_overview_changes_follow_a_running_turn_and_an_undo(tmp_path, isolated_h
         stop(httpd, srv)
 
 
+def test_browser_mcp_is_enabled_once_from_settings_and_respects_custom_servers(tmp_path, page, monkeypatch):
+    release = threading.Event()
+    calls = []
+
+    def enable():
+        calls.append("browser")
+        assert release.wait(15)
+        session.save_setting("mcp_servers", {"browser": {"command": "node", "builtin": "browser"}})
+
+    monkeypatch.setattr("freehand.browser_mcp.enable", enable)
+    srv = FakeResponses([])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    pane = "document.querySelector('#dialog .pane')"
+
+    def button(text):
+        return f"[...document.querySelectorAll('#dialog .pane button')].find(b => b.textContent === {text!r})"
+
+    try:
+        page.eval("void openSettings('mcp')")
+        page.wait_for(f"{pane}?.textContent.includes('Playwright MCP once via npm')")
+        assert not calls
+        page.eval(f"{button('Enable')}.click()")
+        page.wait_for(f"{button('Installing…')}?.disabled")
+        page.eval("document.querySelector('#dialog nav button[data-tab=mcp]').click()")
+        assert page.eval(f"{button('Installing…')}?.disabled")
+        page.eval(f"{button('Installing…')}.click()")
+        release.set()
+        page.wait_for(f"{pane}.textContent.includes('Microsoft Playwright MCP')")
+        assert calls == ["browser"]
+        assert page.eval(f"Boolean({button('Check')}) && !{button('Enable')}")
+        page.eval(f"{button('Remove')}.click()")
+        page.wait_for(f"{pane}.textContent.includes('Remove browser?')")
+        page.eval(f"{button('Remove')}.click()")
+        page.wait_for(f"Boolean({button('Enable')})")
+        assert "browser" not in session.read_settings()["mcp_servers"]
+
+        page.eval("document.getElementById('dialog').close()")
+        session.save_setting("mcp_servers", {"browser": {"command": "custom-browser"}})
+        page.eval("void openSettings('mcp')")
+        page.wait_for(f"{pane}?.textContent.includes('custom-browser')")
+        assert not page.eval(f"Boolean({button('Enable')})")
+        assert not page.exceptions, page.exceptions
+    finally:
+        release.set()
+        stop(httpd, srv)
+
+
 def test_settings_ask_before_removing_or_replacing_and_say_what_they_did(tmp_path, isolated_home, page, monkeypatch):
     monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
     srv = FakeResponses([])

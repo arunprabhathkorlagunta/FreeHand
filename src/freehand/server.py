@@ -543,7 +543,9 @@ class Hub:
                 "connection_name": (s.get("connections", {}).get(s.get("active_connection")) or {}).get("name"),
                 "connection_credential": connections.credential(s),
                 "values": {k: s.get(k) for k in SETTINGS},
-                "mcp": [{"name": n, "target": mcp.describe(spec), "kind": "url" if spec.get("url") else "command"}
+                "mcp": [{"name": n, "target": mcp.describe(spec),
+                         "kind": "builtin" if spec.get("builtin") == "browser" else
+                         "url" if spec.get("url") else "command"}
                         for n, spec in mcp.servers(s).items()],
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),
                 "instructions": str(user) if user else None, "home": str(auth.home()), "version": __version__,
@@ -1183,6 +1185,15 @@ class Handler(BaseHTTPRequestHandler):
             hub.sign_out(str(data.get("service")))
             return hub.settings(hub.location(data))
         if parts == ["api", "mcp"]:
+            if "enable" in data:
+                if data["enable"] != "browser":
+                    raise ApiError(400, "Unknown built-in MCP server.")
+                from freehand import browser_mcp
+                try:
+                    browser_mcp.enable()
+                except mcp.McpError as exc:
+                    raise ApiError(409, str(exc)) from None
+                return hub.settings(hub.location(data))
             name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
             raw = raw if isinstance(raw, dict) else {}
             if data.get("remove"):
